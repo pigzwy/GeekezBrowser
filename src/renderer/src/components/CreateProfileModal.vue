@@ -12,6 +12,17 @@
         <label class="label-tiny">{{ $t('tagsLabel') }}</label>
         <input v-model="form.tags" type="text" placeholder="tiktok, fb..." spellcheck="false" autocomplete="off">
 
+        <label class="label-tiny">{{ $t('profileNotesLabel') }}</label>
+        <textarea
+          v-model="form.notes"
+          rows="4"
+          class="profile-notes-textarea"
+          :placeholder="$t('profileNotesPlaceholder')"
+          spellcheck="false"
+          autocomplete="off"
+        ></textarea>
+        <div class="hint-text">{{ $t('profileNotesHint') }}</div>
+
         <label class="label-tiny">{{ $t('timezoneLabel') }}</label>
         <div class="timezone-wrapper">
           <input v-model="timezoneSearch" type="text" placeholder="Type to search or select..." autocomplete="off" @focus="showTimezoneList = true">
@@ -23,7 +34,7 @@
         </div>
 
         <label class="label-tiny">{{ $t('proxyLink') }}</label>
-        <textarea v-model="form.proxyStr" rows="4" placeholder="vmess://, ss://, socks5://... (one per line for batch)" spellcheck="false" autocomplete="off"></textarea>
+        <textarea v-model="form.proxyStr" rows="4" placeholder="vmess://, ss://... (one per line for batch)" spellcheck="false" autocomplete="off"></textarea>
         <div class="hint-text">{{ $t('batchHint') }}</div>
 
         <div class="flex-row">
@@ -80,6 +91,19 @@
           </select>
         </template>
 
+        <section v-if="customLaunchArgsEnabled" class="launch-args-section">
+          <label class="label-tiny" for="create-profile-launch-args">{{ $t('customArgsLabel') }}</label>
+          <textarea
+            id="create-profile-launch-args"
+            v-model="launchArgumentsText"
+            rows="2"
+            placeholder="--start-maximized"
+            class="launch-args-input"
+            spellcheck="false"
+            autocomplete="off"
+          ></textarea>
+          <p class="hint-text">{{ $t('customArgsHint') }}</p>
+        </section>
         <div class="hint-text mt-10">{{ $t('autoFingerprint') }}</div>
       </div>
       <div class="modal-footer">
@@ -96,7 +120,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useUIStore } from '../store/useUIStore';
 import { useProfileStore } from '../store/useProfileStore';
-import { getProxyRemark } from '../utils/helpers';
+import { getProxyRemark, getUnsupportedXrayInsecureWarning } from '../utils/helpers';
 import {
   browserVersionPresetOptions,
   webglProfileOptions,
@@ -107,11 +131,14 @@ const uiStore = useUIStore();
 const profileStore = useProfileStore();
 
 const isSaving = ref(false);
+const profileSettings = ref({});
 const showUaWebglModify = ref(false);
+const customLaunchArgsEnabled = computed(() => !!profileSettings.value?.enableCustomArgs);
 
 const form = reactive({
   name: '',
   tags: '',
+  notes: '',
   proxyStr: '',
   timezone: 'Auto',
   city: 'Auto (IP Based)',
@@ -123,6 +150,8 @@ const form = reactive({
   browserVersionPreset: 'none',
   webglProfile: 'none'
 });
+
+const launchArgumentsText = ref('');
 
 function parseBrowserVersionPreset(preset) {
   if (!preset || preset === 'none') {
@@ -141,18 +170,27 @@ function parseBrowserVersionPreset(preset) {
 }
 
 // Searchable Dropdowns State
-const timezoneSearch = ref('Auto (No Change)');
+const AUTO_TIMEZONE_LABEL = 'Auto (IP Based)';
+const LEGACY_AUTO_TIMEZONE_LABEL = 'Auto (No Change)';
+const AUTO_CITY = { name: 'Auto (IP Based)', lat: null, lng: null };
+const AUTO_LANGUAGE_LABEL = 'Auto (IP Based)';
+const NO_OVERRIDE_VALUE = 'none';
+const NO_OVERRIDE_LABEL = 'Do Not Modify (Browser Default)';
+const NO_OVERRIDE_CITY = { name: NO_OVERRIDE_LABEL, lat: null, lng: null, noOverride: true };
+
+const timezoneSearch = ref(AUTO_TIMEZONE_LABEL);
 const showTimezoneList = ref(false);
 const citySearch = ref('Auto (IP Based)');
 const showCityList = ref(false);
-const languageSearch = ref('Auto (System Default)');
+const languageSearch = ref(AUTO_LANGUAGE_LABEL);
 const showLanguageList = ref(false);
 
 // Lists (Accessing from global window if not imported)
 const allTimezones = window.TIMEZONES || [];
-const allCities = window.CITY_DATA || [];
+const allCities = [AUTO_CITY, NO_OVERRIDE_CITY, ...(window.CITY_DATA || [])];
 const allLanguages = window.LANGUAGE_DATA || [
-  { name: 'Auto (System Default)', code: 'auto' },
+  { name: AUTO_LANGUAGE_LABEL, code: 'auto' },
+  { name: NO_OVERRIDE_LABEL, code: NO_OVERRIDE_VALUE },
   { name: 'English (US)', code: 'en-US' }
 ];
 
@@ -168,17 +206,32 @@ const filteredCities = computed(() => {
 
 const filteredLanguages = computed(() => {
   const s = languageSearch.value.toLowerCase();
-  return allLanguages.filter(l => l.name.toLowerCase().includes(s) || l.code.toLowerCase().includes(s));
+  return allLanguages.filter(l =>
+    l.name.toLowerCase().includes(s) ||
+    l.code.toLowerCase().includes(s) ||
+    (l.code === 'auto' && 'auto (system default)'.includes(s))
+  );
 });
 
 function selectTimezone(tz) {
-  form.timezone = tz === 'Auto (No Change)' ? 'Auto' : tz;
-  timezoneSearch.value = tz;
+  if (tz === NO_OVERRIDE_LABEL) {
+    form.timezone = NO_OVERRIDE_VALUE;
+    timezoneSearch.value = NO_OVERRIDE_LABEL;
+    showTimezoneList.value = false;
+    return;
+  }
+  const isAuto = tz === AUTO_TIMEZONE_LABEL || tz === LEGACY_AUTO_TIMEZONE_LABEL || tz === 'Auto';
+  form.timezone = isAuto ? 'Auto' : tz;
+  timezoneSearch.value = isAuto ? AUTO_TIMEZONE_LABEL : tz;
   showTimezoneList.value = false;
 }
 
 function selectCity(city) {
-  if (city.name === 'Auto (IP Based)') {
+  if (city.noOverride || city.name === NO_OVERRIDE_LABEL) {
+    form.city = NO_OVERRIDE_VALUE;
+    form.geolocation = null;
+    citySearch.value = NO_OVERRIDE_LABEL;
+  } else if (city.name === 'Auto (IP Based)') {
     form.city = null;
     form.geolocation = null;
     citySearch.value = 'Auto (IP Based)';
@@ -192,7 +245,9 @@ function selectCity(city) {
 
 function selectLanguage(lang) {
   form.language = lang.code;
-  languageSearch.value = lang.name;
+  languageSearch.value = lang.code === 'auto'
+    ? AUTO_LANGUAGE_LABEL
+    : (lang.code === NO_OVERRIDE_VALUE ? NO_OVERRIDE_LABEL : lang.name);
   showLanguageList.value = false;
 }
 
@@ -211,6 +266,7 @@ watch(() => uiStore.addModalVisible, async (newVal) => {
     Object.assign(form, {
       name: '',
       tags: '',
+      notes: '',
       proxyStr: '',
       timezone: 'Auto',
       city: 'Auto (IP Based)',
@@ -222,17 +278,66 @@ watch(() => uiStore.addModalVisible, async (newVal) => {
       browserVersionPreset: 'none',
       webglProfile: 'none'
     });
-    timezoneSearch.value = 'Auto (No Change)';
+    launchArgumentsText.value = '';
+    timezoneSearch.value = AUTO_TIMEZONE_LABEL;
     citySearch.value = 'Auto (IP Based)';
-    languageSearch.value = 'Auto (System Default)';
+    languageSearch.value = AUTO_LANGUAGE_LABEL;
     try {
-      const settings = await window.electronAPI.getSettings();
-      showUaWebglModify.value = !!settings?.enableUaWebglModify;
+      const loadedSettings = await window.electronAPI.getSettings();
+      profileSettings.value = loadedSettings || {};
+      showUaWebglModify.value = !!profileSettings.value.enableUaWebglModify;
     } catch (e) {
+      profileSettings.value = {};
       showUaWebglModify.value = false;
     }
   }
 });
+
+function plainTags(value) {
+  return String(value || '')
+    .split(/[,，]/)
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
+function plainScreen(width, height) {
+  return width && height ? { width: Number(width), height: Number(height) } : null;
+}
+
+function plainGeolocation(value) {
+  if (!value || typeof value !== 'object') return null;
+
+  const latitude = Number(value.latitude);
+  const longitude = Number(value.longitude);
+  const accuracy = Number(value.accuracy);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+
+  return {
+    latitude,
+    longitude,
+    accuracy: Number.isFinite(accuracy) ? accuracy : 100
+  };
+}
+
+function buildCreateProfilePayload({ name, proxyStr, tags, browserPreset }) {
+  return {
+    name,
+    proxyStr,
+    tags,
+    notes: String(form.notes || ''),
+    timezone: form.timezone,
+    city: form.city || null,
+    geolocation: plainGeolocation(form.geolocation),
+    language: form.language,
+    screen: plainScreen(form.resW, form.resH),
+    uaMode: browserPreset.uaMode,
+    preProxyOverride: form.preProxyOverride,
+    customArgs: String(launchArgumentsText.value || ''),
+    browserType: browserPreset.browserType,
+    browserMajorVersion: browserPreset.browserMajorVersion,
+    webglProfile: form.webglProfile
+  };
+}
 
 onMounted(() => {
   window.addEventListener('mousedown', handleGlobalClick);
@@ -248,10 +353,11 @@ async function handleSave() {
     uiStore.showAlert(window.t('inputReq'));
     return;
   }
+  const insecureWarning = getUnsupportedXrayInsecureWarning(proxyLines);
 
   isSaving.value = true;
   try {
-    const tags = form.tags.split(/[,，]/).map(s => s.trim()).filter(s => s);
+    const tags = plainTags(form.tags);
     let createdCount = 0;
 
     for (let i = 0; i < proxyLines.length; i++) {
@@ -269,30 +375,18 @@ async function handleSave() {
         name = `${form.name}-${String(i + 1).padStart(2, '0')}`;
       }
 
-      const screen = (form.resW && form.resH) ? { width: form.resW, height: form.resH } : null;
       const browserPreset = parseBrowserVersionPreset(form.browserVersionPreset);
+      const payload = buildCreateProfilePayload({ name, proxyStr, tags, browserPreset });
 
-      await profileStore.createProfile({
-        name,
-        proxyStr,
-        tags,
-        timezone: form.timezone,
-        city: form.city,
-        geolocation: form.geolocation,
-        language: form.language,
-        screen,
-        uaMode: browserPreset.uaMode,
-        preProxyOverride: form.preProxyOverride,
-        browserType: browserPreset.browserType,
-        browserMajorVersion: browserPreset.browserMajorVersion,
-        webglProfile: form.webglProfile
-      });
+      await profileStore.createProfile(payload);
       createdCount++;
     }
 
     uiStore.closeAddModal();
-    if (proxyLines.length > 1) {
-      uiStore.showAlert(`Batch created successfully: ${createdCount}`);
+    if (proxyLines.length > 1 || insecureWarning) {
+      let message = proxyLines.length > 1 ? `Batch created successfully: ${createdCount}` : '';
+      if (insecureWarning) message = message ? `${message}\n\n${insecureWarning}` : insecureWarning;
+      uiStore.showAlert(message);
     }
   } catch (err) {
     console.error('Create profile failed:', err);
@@ -332,5 +426,12 @@ async function handleSave() {
 
 .gap-5 {
   gap: 5px;
+}
+.launch-args-input { font-family: monospace; font-size: 11px; min-height: 52px; }
+.launch-args-section { margin-top: 10px; }
+
+.profile-notes-textarea {
+  min-height: 86px;
+  resize: vertical;
 }
 </style>

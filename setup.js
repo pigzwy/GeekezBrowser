@@ -4,6 +4,7 @@ const https = require('https');
 const os = require('os');
 const { exec } = require('child_process');
 const readline = require('readline'); // 引入 readline 用于控制光标
+const xrayAssets = require('./src/main/xray-assets');
 
 // 配置
 const RESOURCES_BIN = path.join(__dirname, 'resources', 'bin');
@@ -50,19 +51,14 @@ function showProgress(received, total, startTime, prefix = 'Downloading') {
 function getPlatformInfo() {
     const platform = os.platform();
     const arch = os.arch();
-    let xrayAsset = '';
     let exeName = 'xray';
-
+    const xrayAsset = xrayAssets.resolveXrayAssetName({
+        platform,
+        arch
+    });
+    if (!xrayAsset) throw new Error(`Unsupported Platform/Arch: ${[platform, arch].join('-')}`);
     if (platform === 'win32') {
-        xrayAsset = `Xray-windows-${arch === 'x64' ? '64' : '32'}.zip`;
         exeName = 'xray.exe';
-    } else if (platform === 'darwin') {
-        xrayAsset = `Xray-macos-${arch === 'arm64' ? 'arm64-v8a' : '64'}.zip`;
-    } else if (platform === 'linux') {
-        xrayAsset = `Xray-linux-${arch === 'x64' ? '64' : '32'}.zip`;
-    } else {
-        console.error('❌ Unsupported Platform:', platform);
-        process.exit(1);
     }
     return { xrayAsset, exeName };
 }
@@ -205,8 +201,8 @@ async function main() {
             xrayVersion = await getLatestXrayVersion(!isGlobal);
             console.log(`📦 Latest version: ${xrayVersion}`);
         } catch (e) {
-            console.log('⚠️  Failed to get latest version, using fallback: v26.3.27');
-            xrayVersion = 'v26.3.27';
+            console.log('⚠️  Failed to get latest version, using fallback: v26.10.31');
+            xrayVersion = 'v26.10.31';
         }
 
         const baseUrl = `https://github.com/XTLS/Xray-core/releases/download/${xrayVersion}/${xrayAsset}`;
@@ -240,8 +236,6 @@ async function main() {
 
         // 2. 准备 Chrome
         process.stdout.write('⬇️  Downloading Chrome...\n');
-        const { install } = require('@puppeteer/browsers');
-        const BUILD_ID = '147.0.7727.50';
         const DOWNLOAD_ROOT = path.join(__dirname, 'resources', 'puppeteer');
         const MIRROR_URL = 'https://npmmirror.com/mirrors/chrome-for-testing';
 
@@ -249,6 +243,26 @@ async function main() {
             console.log(`🧹 Cleaning existing Chrome directory...`);
             fs.rmSync(DOWNLOAD_ROOT, { recursive: true, force: true });
         }
+
+        if (os.platform() === 'linux' && os.arch() === 'arm64') {
+            const buildId = '153.0.8010.5';
+            const archivePath = path.join(DOWNLOAD_ROOT, 'chrome-linux-arm64.zip');
+            const installPath = path.join(DOWNLOAD_ROOT, 'chrome', `linux_arm64-${buildId}`);
+            const downloadUrl = `https://storage.googleapis.com/chrome-for-testing-public/${buildId}/linux-arm64/chrome-linux-arm64.zip`;
+            fs.ensureDirSync(installPath);
+            console.log(`⬇️  Downloading Chrome Beta ARM64 ${buildId}...`);
+            await downloadFile(downloadUrl, archivePath, 'Chrome ARM64');
+            await extractZip(archivePath, installPath);
+            fs.unlinkSync(archivePath);
+            fs.chmodSync(path.join(installPath, 'chrome-linux-arm64', 'chrome'), '755');
+            console.log(`✅ Chrome Beta ARM64 downloaded successfully!`);
+            console.log(`📂 Install Path: ${path.join(installPath, 'chrome-linux-arm64', 'chrome')}`);
+            console.log('✨ All Setup Completed...');
+            process.exit(0);
+        }
+
+        const { install } = require('@puppeteer/browsers');
+        const BUILD_ID = '150.0.7871.115';
 
         const baseUrlChrome = isGlobal ? undefined : MIRROR_URL;
 

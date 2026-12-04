@@ -8,8 +8,8 @@
                 class="confirm-notes">
             </div>
             <div class="modal-footer confirm-footer">
-                <button class="outline" @click="uiStore.handleConfirm(false)">{{ $t('cancel') || 'Cancel' }}</button>
-                <button class="primary" @click="uiStore.handleConfirm(true)">{{ $t('ok') || 'OK' }}</button>
+                <button class="outline" @click="uiStore.handleConfirm(false)">{{ uiStore.confirmCancelText || ($t('cancel') || 'Cancel') }}</button>
+                <button class="primary" @click="uiStore.handleConfirm(true)">{{ uiStore.confirmOkText || ($t('ok') || 'OK') }}</button>
             </div>
         </div>
     </div>
@@ -23,6 +23,7 @@ const uiStore = useUIStore();
 <style scoped>
 .confirm-modal-content {
     width: min(88vw, 560px);
+    max-width: calc(100vw - 32px);
     min-width: min(320px, 88vw);
     padding: clamp(18px, 2.2vw, 28px);
 }

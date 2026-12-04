@@ -16,8 +16,12 @@ export const profileService = {
      */
     async launch(id) {
         try {
-            const watermarkStyle = localStorage.getItem('geekez_watermark_style') || 'enhanced';
-            const msg = await ipcService.invoke('launch-profile', id, watermarkStyle);
+            const settings = await ipcService.getSettings().catch(() => null);
+            const rawWatermarkStyle = settings?.watermarkStyle || localStorage.getItem('geekez_watermark_style') || 'enhanced';
+            const watermarkStyle = rawWatermarkStyle === 'banner' || rawWatermarkStyle === 'off' ? rawWatermarkStyle : 'enhanced';
+            const lang = window.uiStore?.lang ||
+                (String(navigator.language || '').toLowerCase().startsWith('zh') ? 'cn' : 'en');
+            const msg = await ipcService.invoke('launch-profile', id, watermarkStyle, lang);
             return {
                 success: true,
                 message: msg || ''
@@ -59,6 +63,15 @@ export const profileService = {
         }
     },
 
+    async getRuntimeState() {
+        try {
+            return await ipcService.invoke('get-profile-runtime-state') || { runningIds: [], launchingIds: [] };
+        } catch (e) {
+            console.error('Failed to get profile runtime state:', e);
+            return { runningIds: [], launchingIds: [] };
+        }
+    },
+
 
     /**
      * 删除指定环境
@@ -92,6 +105,10 @@ export const profileService = {
         return await ipcService.invoke('update-profile', profile);
     },
 
+    async reorderProfiles(ids = []) {
+        return await ipcService.invoke('reorder-profiles', ids);
+    },
+
     /**
      * 监听环境运行状态变化
      */
@@ -123,5 +140,13 @@ export const profileService = {
             return;
         }
         ipcService.on('api-launch-profile', (_event, profileId) => callback(profileId));
+    },
+
+    onLaunchProgress(callback) {
+        if (window.electronAPI && typeof window.electronAPI.onProfileLaunchProgress === 'function') {
+            window.electronAPI.onProfileLaunchProgress(callback);
+            return;
+        }
+        ipcService.on('profile-launch-progress', (_event, payload) => callback(payload));
     }
 };

@@ -1,7 +1,7 @@
-// Comprehensive IANA Timezone list for dropdown
-// Fix: Export to window for global access (module scope issue)
+// Comprehensive IANA timezone list for the profile dropdown.
 const TIMEZONES = [
-    "Auto (No Change)",  // 不修改时区，用于需要访问登录页面的环境
+    "Auto (IP Based)",
+    "Do Not Modify (Browser Default)",
     // --- North America ---
     "America/New_York",        // US Eastern
     "America/Chicago",         // US Central
@@ -123,11 +123,8 @@ const TIMEZONES = [
     "America/Salt_Lake_City",  // Utah
 ];
 
-// Export for both CommonJS and browser global
-if (typeof module !== "undefined" && module.exports) {
-    module.exports = TIMEZONES;
-}
-// Fix: Ensure window.TIMEZONES is set even in module context
-if (typeof window !== "undefined") {
-    window.TIMEZONES = TIMEZONES;
-}
+const timezoneHost = typeof globalThis === "object" ? globalThis : null;
+
+if (timezoneHost) timezoneHost.TIMEZONES = TIMEZONES;
+
+if (typeof module === "object" && module.exports) Object.assign(module, { exports: TIMEZONES });
